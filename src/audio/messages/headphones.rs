@@ -2,11 +2,12 @@ use crate::audio::messages::{BeacnSubMessage, DeviceMessageType, Message, VERSIO
 
 use crate::manager::DeviceType;
 use crate::types::sealed::Sealed;
-use crate::types::{BeacnValue, ReadBeacn, WriteBeacn, read_value, write_value};
+use crate::types::{BeacnValue, Percent, ReadBeacn, WriteBeacn, read_value, write_value};
 use crate::version::VersionNumber;
 use crate::{MIC_CLASS_COMPLIANT_VERSION, generate_range, message_group};
 use byteorder::{ByteOrder, LittleEndian};
 use enum_map::Enum;
+use nusb::transfer::Recipient::Device;
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoEnumIterator};
 
@@ -22,6 +23,8 @@ message_group!(
         FXEnabled() -> bool,
         StudioDriverless() -> bool,
         MicClassCompliant() -> bool,
+        StudioMonitorLink1() -> bool,
+        StudioMonitorLink1Volume() -> Percent,
         MicFromLoopback() -> bool,
     }
 );
@@ -41,6 +44,10 @@ impl BeacnSubMessage for Headphones {
             Headphones::StudioDriverless(_) => DeviceMessageType::BeacnStudio,
             Headphones::GetMicClassCompliant => DeviceMessageType::BeacnMic,
             Headphones::MicClassCompliant(_) => DeviceMessageType::BeacnMic,
+            Headphones::StudioMonitorLink1Volume(_) => DeviceMessageType::BeacnStudio,
+            Headphones::GetStudioMonitorLink1Volume => DeviceMessageType::BeacnStudio,
+            Headphones::StudioMonitorLink1(_) => DeviceMessageType::BeacnStudio,
+            Headphones::GetStudioMonitorLink1 => DeviceMessageType::BeacnStudio,
             _ => DeviceMessageType::Common,
         }
     }
@@ -74,6 +81,10 @@ impl BeacnSubMessage for Headphones {
             | Headphones::GetStudioDriverless
             | Headphones::MicClassCompliant(_)
             | Headphones::GetMicClassCompliant => [0x14, 0x00],
+            Headphones::StudioMonitorLink1Volume(_) | Headphones::GetStudioMonitorLink1Volume => {
+                [0x15, 0x00]
+            }
+            Headphones::StudioMonitorLink1(_) | Headphones::GetStudioMonitorLink1 => [0x16, 0x00],
             Headphones::MicFromLoopback(_) | Headphones::GetMicFromLoopback => [0x0F, 0x00],
         }
     }
@@ -101,6 +112,13 @@ impl BeacnSubMessage for Headphones {
                 } else {
                     DeviceMode::MicDefault.write_beacn()
                 }
+            }
+            Headphones::StudioMonitorLink1(v) => (!v).write_beacn(),
+            Headphones::StudioMonitorLink1Volume(v) => {
+                // This one's kinda weird, the value is between 0 (100%) and -100 (0%), so
+                // we'll do the direct translation here, after validating it
+                let _validation = write_value(v);
+                (v.0 - 100.0).write_beacn()
             }
             Headphones::MicFromLoopback(v) => v.write_beacn(),
             _ => panic!("Attempted to get Value on Setter"),
@@ -142,6 +160,12 @@ impl BeacnSubMessage for Headphones {
                     _ => panic!("This isn't an Audio Device!"),
                 }
             }
+            0x15 => {
+                // Opposite to writing, adjust from -100..0 to 0..100
+                let value = f32::read_beacn(&value) + 100.0;
+                Self::StudioMonitorLink1Volume(Percent::from(value))
+            }
+            0x16 => Self::StudioMonitorLink1(!bool::read_beacn(&value)),
             0x0F => Self::MicFromLoopback(bool::read_beacn(&value)),
             _ => panic!("Unexpected Key: {}", key[0]),
         }
@@ -168,6 +192,9 @@ impl BeacnSubMessage for Headphones {
                 messages.push(Message::Headphones(Headphones::GetStudioMicMonitor));
                 messages.push(Message::Headphones(Headphones::GetStudioChannelsLinked));
                 messages.push(Message::Headphones(Headphones::GetStudioDriverless));
+
+                messages.push(Message::Headphones(Headphones::GetStudioMonitorLink1Volume));
+                messages.push(Message::Headphones(Headphones::GetStudioMonitorLink1));
             }
             _ => panic!("This isn't an Audio Device!"),
         }
