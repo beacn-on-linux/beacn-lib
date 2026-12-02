@@ -7,7 +7,6 @@ use crate::version::VersionNumber;
 use crate::{MIC_CLASS_COMPLIANT_VERSION, generate_range, message_group};
 use byteorder::{ByteOrder, LittleEndian};
 use enum_map::Enum;
-use nusb::transfer::Recipient::Device;
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoEnumIterator};
 
